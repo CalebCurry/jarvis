@@ -229,3 +229,4 @@ body:is([data-view="left"], [data-view="right"], [data-view="side"]) #drawer { d
 #log .msg.note b { display: none; }
 #log .msg.note { grid-template-columns: 1fr; border: 0; }
 #log .msg.note span { color: var(--c-dim); font-style: italic; font-size: 12px; }
+#say .saybuttons button.on { background: var(--c-faint); color: var(--c); border-color: var(--c-dim); box-shadow: none; }

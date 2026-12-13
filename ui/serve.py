@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Jarvis visualizer: a localhost-only HUD for your Jarvis conversation.
+"""Jarvis visualizer: a localhost-only HUD for the Jarvis session running in your terminal.
 
-One conversation, two ways in. Messages typed here run through Claude Code
-(`claude -p --agent jarvis --resume <id>`, your normal login, no API key); `jarvis`
-in a terminal opens the same conversation in interactive Claude Code. Whichever you
-used last has the full history: me/session.json points at the current conversation.
+`jarvis` runs Claude Code in your terminal as usual and starts this server in the
+background; it stops when you quit. The page shows the conversation (read from the
+session's transcript), speaks replies, and its box types into that same session
+(through ui/wrap.py), exactly as if you had typed it in the terminal.
 
 Python 3 stdlib only. Every request needs the per-run token, a local Host header
 and (if present) a same-origin Origin header.
@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,8 +45,6 @@ STATIC = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 STALE_AFTER = 24 * 3600
-IDLE_EXIT = float(os.environ.get("JARVIS_IDLE_EXIT") or 900)   # seconds with no page open and nothing running before the server stops
-ASK_TIMEOUT = 30 * 60
 SPEED_RANGE = (0.7, 1.6)
 SPEAK_TIMEOUT = 60
 MAX_BODY = 64 * 1024
@@ -53,8 +52,7 @@ PROJECT_FIELDS = ("name", "path", "purpose")
 AGENT_FIELDS = ("name", "project", "purpose", "model")
 THEMES = ("core", "matrix", "synthwave", "hive", "villain", "halo")  # keep in step with ui/themes.js
 
-run = {"mode": "auto", "cwd": os.getcwd(), "ask": None, "asking": False, "polled": 0.0, "speaker": None,
-       "started": time.time()}
+run = {"cwd": os.getcwd(), "session_id": None, "owner": None, "polled": 0.0, "speaker": None, "started": time.time()}
 run_lock = threading.Lock()
 
 # ---------- state ----------
@@ -118,10 +116,9 @@ def read_state():
     projects, agents = read_connections()
     out = {"updated": None, "sections": {}, "raw": "", "projects": projects,
            "agents": agents, "stale": True, "missing": False, "age_seconds": None,
-           "permission_mode": run["mode"], "theme": read_theme(), "themes": list(THEMES)}
+           "theme": read_theme(), "themes": list(THEMES)}
     out.update(read_voice())
-    out.update(asking=run["asking"], terminal=terminal_open(), reply=read_reply(),
-               conversation=bool(read_session().get("session_id")))
+    out.update(running=session_running(), reply=read_reply())
     path = ME / "state.md"
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
@@ -204,13 +201,8 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
-def read_session():
-    """me/session.json: the current conversation {session_id, cwd, transcript_path}."""
-    return read_json(ME / "session.json")
-
-
 def read_reply():
-    """me/reply.json: the last reply from a terminal session (written by the Stop hook)."""
+    """me/reply.json: the last finished reply (written by the Stop hook)."""
     data = read_json(ME / "reply.json")
     return {"id": data.get("id"), "text": str(data.get("text") or "")[:4000]} if data.get("id") else None
 
@@ -223,107 +215,40 @@ def alive(pid):
         return False
 
 
-def terminal_open():
-    """True while `jarvis` has the conversation open in a terminal (me/terminal.json)."""
-    return alive(read_json(ME / "terminal.json").get("pid"))
+def session_running():
+    return alive(read_json(ME / "term.json").get("pid"))
 
 
-def conversation_dir(sess):
-    cwd = sess.get("cwd")
-    return cwd if isinstance(cwd, str) and os.path.isdir(cwd) else run["cwd"]
-
-
-def transcript_path(sess=None):
-    sess = read_session() if sess is None else sess
-    path = sess.get("transcript_path")
-    if isinstance(path, str) and os.path.isfile(path):
-        return path
-    sid = sess.get("session_id")
-    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", sid):
+def transcript_path():
+    """The live session's transcript: the id `jarvis` started it with, or, after a
+    /clear or --resume, the one its Stop hook last recorded (me/session.json)."""
+    rec = read_json(ME / "session.json")
+    if rec.get("updated", 0) >= run["started"] - 5:
+        path = rec.get("transcript_path")
+        if isinstance(path, str) and os.path.isfile(path):
+            return path
+    sid = run["session_id"]
+    if not sid:
         return None
-    folder = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(conversation_dir(sess)))
+    folder = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(run["cwd"]))
     path = folder / (sid + ".jsonl")
     return str(path) if path.is_file() else None
 
 
-def child_env():
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
-    env["JARVIS_NO_VOICE_HOOK"] = "1"   # the page speaks this reply; the hook only records the conversation
-    return env
-
-
-def run_claude(text, sess):
-    """One turn: claude -p in the conversation's folder, resuming it when there is one."""
-    argv = ["claude", "-p", "--agent", "jarvis", "--permission-mode", run["mode"], "--output-format", "json"]
-    sid = sess.get("session_id")
-    if sid:
-        argv += ["--resume", sid]
-    proc = subprocess.Popen(argv, cwd=conversation_dir(sess), env=child_env(), stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    run["ask"] = proc
+def send_to_session(message):
+    """Type into the terminal session through ui/wrap.py's socket."""
+    sock = read_json(ME / "term.json").get("sock")
+    if not session_running() or not isinstance(sock, str):
+        return 409, {"error": "Jarvis is not running. Start it in a terminal with: jarvis"}
     try:
-        out, err = proc.communicate(text, timeout=ASK_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        out, err = proc.communicate()
-        return None, "Jarvis took longer than %d minutes and was stopped." % (ASK_TIMEOUT // 60)
-    finally:
-        run["ask"] = None
-    if proc.returncode < 0:
-        return None, "Stopped."
-    try:
-        result = json.loads(out.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return None, (err.strip() or out.strip() or "claude exited with code %d" % proc.returncode)[-400:]
-    return result, None
-
-
-def ask(text):
-    """Send one message to the shared conversation; returns (status, body)."""
-    if terminal_open():
-        return 409, {"error": "Jarvis is open in your terminal. Type there, or quit it to talk here."}
-    with run_lock:
-        if run["asking"]:
-            return 409, {"error": "Jarvis is still working on the last message."}
-        run["asking"] = True
-    try:
-        sess = read_session()
-        result, error = run_claude(text, sess)
-        if result and result.get("is_error") and sess.get("session_id") and "conversation" in str(result.get("result", "")).lower():
-            sess = {}                                       # the old conversation is gone: start a new one
-            result, error = run_claude(text, sess)
-        if error:
-            return 502, {"error": error}
-        sid = result.get("session_id")
-        if sid:
-            keep = {"session_id": sid, "cwd": conversation_dir(sess), "updated": int(time.time())}
-            if sid == sess.get("session_id") and sess.get("transcript_path"):
-                keep["transcript_path"] = sess["transcript_path"]
-            write_json(ME / "session.json", keep)
-        reply = str(result.get("result") or "").strip()
-        if result.get("is_error"):
-            return 502, {"error": reply or "Jarvis hit an error."}
-        return 200, {"reply": reply or "(no reply)", "session_id": sid}
-    finally:
-        run["asking"] = False
-
-
-def cancel():
-    proc = run["ask"]
-    if proc and proc.poll() is None:
-        proc.terminate()
-        return 200, {"stopped": True}
-    return 200, {"stopped": False}
-
-
-def new_conversation():
-    if run["asking"] or terminal_open():
-        return 409, {"error": "Finish or stop the current message first."}
-    try:
-        os.remove(ME / "session.json")
-    except OSError:
-        pass
-    return 200, {"conversation": False}
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(5)
+            conn.connect(sock)
+            conn.sendall((json.dumps(message) + "\n").encode())
+            answer = json.loads(conn.makefile("rb").readline() or b"{}")
+    except (OSError, ValueError) as err:
+        return 502, {"error": "could not reach the Jarvis session: %s" % err}
+    return (200, {"sent": True}) if answer.get("ok") else (502, {"error": answer.get("error") or "not sent"})
 
 
 def say_aloud(text):
@@ -368,7 +293,8 @@ def conversation(path, limit=80):
                         elif block.get("type") == "tool_use":
                             tools.append(block.get("name") or "tool")
                 text = "\n".join(p for p in parts if p).strip()
-                if text and not (text.startswith("<") and role == "user"):   # skip command wrappers, system notes
+                startup = role == "user" and "scripts/context.sh" in text and text.startswith("Run ")   # the agent's opening instruction
+                if text and not startup and not (text.startswith("<") and role == "user"):   # skip command wrappers, system notes
                     out.append({"role": role, "text": text[:4000]})
                 out += [{"role": "tool", "text": name} for name in tools]
     except (OSError, TypeError):
@@ -377,8 +303,8 @@ def conversation(path, limit=80):
 
 
 def watch(server):
-    """Background chores: speak a terminal reply here when no page is open (a page
-    speaks it itself), and stop the server after a long while with no page open."""
+    """Background chores: speak a reply here when no page is open (a page speaks it
+    itself), and stop when the `jarvis` that started this server is gone."""
     last = (read_reply() or {}).get("id")
     while True:
         time.sleep(0.5)
@@ -387,8 +313,7 @@ def watch(server):
             last = reply["id"]
             if time.time() - run["polled"] > 10 and read_voice()["voice"]:
                 say_aloud(reply["text"])
-        quiet = time.time() - max(run["polled"], run["started"])
-        if quiet > IDLE_EXIT and not run["asking"] and not terminal_open():
+        if run["owner"] and not alive(run["owner"]):
             threading.Thread(target=server.shutdown, daemon=True).start()
             return
 
@@ -490,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_json(403, {"error": "forbidden"})
         path = urlsplit(self.path).path
-        if path not in ("/api/speak", "/api/theme", "/api/voice", "/api/ask", "/api/cancel", "/api/new"):
+        if path not in ("/api/speak", "/api/theme", "/api/voice", "/api/ask", "/api/stop"):
             return self.send_json(404, {"error": "not found"})
         if "application/json" not in self.headers.get("Content-Type", ""):
             return self.send_json(415, {"error": "send application/json"})
@@ -505,15 +430,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "expected a JSON object"})
         if path == "/api/voice":
             return self.send_json(*write_voice(body))
-        if path == "/api/cancel":
-            return self.send_json(*cancel())
-        if path == "/api/new":
-            return self.send_json(*new_conversation())
+        if path == "/api/stop":   # Esc in the session: interrupts what Jarvis is doing
+            return self.send_json(*send_to_session({"key": "escape"}))
         if path == "/api/ask":
             text = body.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > 20000:
                 return self.send_json(400, {"error": 'expected {"text": "..."}'})
-            return self.send_json(*ask(text.strip()))
+            return self.send_json(*send_to_session({"text": text.strip()}))
         field = "theme" if path == "/api/theme" else "text"
         value = body.get(field)
         if not isinstance(value, str) or not value.strip():
@@ -526,21 +449,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(code, {"error": "no text-to-speech on this machine" if code == 501 else "speech failed"})
 
 
+def code_stamp():
+    """Changes whenever the server's code does, so `jarvis` can replace an outdated server."""
+    return int(max(p.stat().st_mtime for p in UI.glob("*.py")))
+
+
 def _stop(*_):
     raise KeyboardInterrupt
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Serve the Jarvis visualizer (your Jarvis conversation in the browser).")
+    parser = argparse.ArgumentParser(description="Serve the Jarvis visualizer for the Jarvis session in your terminal (started by `jarvis`).")
     parser.add_argument("--port", type=int, default=0, help="port to bind (default: any free port)")
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
-    parser.add_argument("--cwd", default=os.getcwd(), help="folder a new conversation starts in (default: the current one)")
-    parser.add_argument("--permission-mode", default=os.environ.get("JARVIS_PERMISSION_MODE") or "auto", metavar="MODE",
-                        help="permission mode for messages sent from the page (default: auto)")
+    parser.add_argument("--cwd", default=os.getcwd(), help="folder the session runs in")
+    parser.add_argument("--session-id", default=None, help="the session's id, to find its transcript")
+    parser.add_argument("--owner", type=int, default=None, help="stop when this process (the jarvis launcher) exits")
     args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z]+", args.permission_mode):
-        parser.error("--permission-mode takes a mode name such as auto")
-    run["mode"], run["cwd"] = args.permission_mode, os.path.realpath(args.cwd)
+    run["cwd"], run["session_id"], run["owner"] = os.path.realpath(args.cwd), args.session_id, args.owner
 
     ThreadingHTTPServer.daemon_threads = True
     try:
@@ -551,9 +477,9 @@ def main():
 
     info = ME / "ui.json"   # so `jarvis` can find this server (me/ is private)
     if ME.is_dir():
-        write_json(info, {"pid": os.getpid(), "url": url})
+        write_json(info, {"pid": os.getpid(), "url": url, "code": code_stamp()})
     print("Jarvis visualizer: %s" % url, flush=True)
-    print("Messages from the page run in %s mode. Press Ctrl-C to stop." % args.permission_mode, flush=True)
+    print("Session: %s in %s" % (args.session_id or "?", run["cwd"]), flush=True)
     signal.signal(signal.SIGTERM, _stop)
     threading.Thread(target=watch, args=(server,), daemon=True).start()
     if not args.no_open:
@@ -563,7 +489,6 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        cancel()
         server.server_close()
         if read_json(info).get("pid") == os.getpid():
             try:

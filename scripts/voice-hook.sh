@@ -7,7 +7,7 @@
 # Returns at once (speech runs in the background) and never writes to stdout.
 exec >/dev/null 2>&1
 DIR="$(cd "$(dirname "$0")" && pwd)"
-ME="$(dirname "$DIR")/me"
+ME="${JARVIS_ME:-$(dirname "$DIR")/me}"   # set by `jarvis`, so a copy of the repo keeps to its own me/
 command -v python3 >/dev/null 2>&1 || exit 0
 [ -d "$ME" ] || exit 0
 HOOK="$(cat)"
@@ -31,7 +31,7 @@ os.replace(tmp, path)' "$ME/session.json"
 [ -z "${JARVIS_NO_VOICE_HOOK:-}" ] || exit 0   # sent from the visualizer: the page speaks it
 SERVER=0
 python3 -c 'import json, os, sys
-os.kill(json.load(open(sys.argv[1]))["pid"], 0)' "$ME/ui.json" && SERVER=1
+os.kill(json.load(open(sys.argv[1]))["pid"], 0)' "$ME/ui.json" 2>/dev/null && SERVER=1
 [ "$SERVER" = 1 ] || grep -qiw on "$ME/voice-on" 2>/dev/null || exit 0
 
 TEXT="$(HOOK="$HOOK" python3 -c '

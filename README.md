@@ -23,7 +23,7 @@ Jarvis is a small "chief of staff" agent for [Claude Code](https://claude.com/cl
    ```sh
    jarvis
    ```
-   This opens the visualizer in your browser and continues your Jarvis conversation in the terminal (plain Claude Code). `jarvis new` starts a fresh conversation, `jarvis ui` opens only the visualizer, `jarvis stop` stops it, `jarvis --no-ui` skips the browser, and `jarvis -p "..."` is a one-shot. Jarvis runs in auto permission mode unless you pass `--permission-mode`.
+   Claude Code starts in your terminal as usual, and the visualizer opens in your browser. The visualizer belongs to that session and stops when you quit (`/exit`). `jarvis --no-ui` skips the browser, `jarvis ui` reopens it, and `jarvis -p "..."` is a one-shot. Jarvis runs in auto permission mode unless you pass `--permission-mode`.
 4. Answer about five questions: who you are, your goals, which project folders, how much autonomy, reply style.
 5. Use it. Each session opens with a three-line brief (On fire / Waiting on you / Do next). Then say what you want: "fix the signup bug in the app", "brief me", "remember that releases go out on Tuesdays".
 
@@ -49,11 +49,13 @@ This downloads a free, offline neural voice (Kokoro), about 250 MB including its
 
 ## Visualizer
 
-`jarvis` opens it automatically (or `jarvis ui`, or `/visualizer` from any session). It is a local page (127.0.0.1, per-run token) for talking to Jarvis: type or dictate in the box, and replies are shown and spoken. Around it are your state page, connected agents, live session stats, and BROWSE (your skills, memories, agents, projects and playbooks).
+`jarvis` opens it automatically, and `jarvis ui` reopens it. It is a local page (127.0.0.1, per-run token) for the Jarvis session running in your terminal. It is not a separate chat: it is a window onto that session.
 
-**One conversation, two ways in.** The page and the terminal share one Jarvis conversation (`me/session.json`), so you never lose context moving between them. Use one at a time: while `jarvis` is open in a terminal, the page shows the conversation as it happens and its box waits; quit the terminal (`/exit`) to talk in the page again, and run `jarvis` to pick the same conversation back up in a terminal. NEW in the page (or `jarvis new`) starts fresh.
-
-- Messages from the page run through Claude Code (`claude -p --resume`) on your normal login; no API key is needed.
+- **The conversation** in the middle is read from the session's transcript, so it shows what you type in either place.
+- **The box** types into the terminal session, exactly as if you had typed it there. Press Enter to send. With AUTO on (the default), pasted or dictated text sends by itself, so a dictation device just works. STOP interrupts Jarvis (Esc).
+- **Around it:** replies spoken aloud (VOICE), your state page, connected agents, live session stats, and BROWSE (skills, memories, agents, projects, playbooks).
+- **Lifetime:** quit Claude in the terminal, or close the window, and the visualizer stops; the next `jarvis` starts fresh. Resume an older conversation with `jarvis --resume`.
+- It runs on your Claude Code login; no API key is needed.
 - Themes: `/theme` lists them (core, matrix, synthwave, hive, villain, halo); `/theme <name>` switches live, or press Option+T in the page.
 - The page can span multiple monitors (Chrome/Edge: the SPAN SCREENS button, which asks once for window-management permission).
 - The mic button is optional. If you use it, Chrome and Edge send the audio to the browser vendor for speech recognition.

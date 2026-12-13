@@ -39,8 +39,8 @@
   }
 
   const hint = text => { $('hint').textContent = text; };
-  const defaultHint = () => hint('Your Jarvis conversation · type or dictate below · also in your terminal with: jarvis · Ctrl+Shift+S spans screens · Option+T theme'
-    + (data && data.permission_mode ? ` · ${data.permission_mode} mode` : ''));
+  const defaultHint = () => hint('Your Jarvis session · type, paste or dictate below, or use the terminal · Ctrl+Shift+S spans screens · Option+T theme'
+);
 
   // ---------- themes ----------
   function paint() {   // the accent colour follows the theme and what Jarvis is doing
@@ -258,7 +258,6 @@
   function startTerminal() {
     Term.init($('xterm'), {
       busy: on => { asking = on; if (on && talking) hush(); settle(); },
-      reply: text => onReply(text),
       typing: () => { lastKey = Date.now(); if (talking) hush(); settle(); },
     });
     setInterval(settle, 250);

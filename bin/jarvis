@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# jarvis: your Jarvis conversation, in this terminal and in the visualizer.
-#   jarvis [prompt]      open the visualizer, then continue your Jarvis conversation here
-#   jarvis new [prompt]  the same, starting a fresh conversation
-#   jarvis ui            open the visualizer only
-#   jarvis stop          stop the visualizer server
-#   jarvis --no-ui ...   skip the visualizer (JARVIS_NO_UI=1 does this too)
-#   jarvis -p ...        one-shot: plain `claude --agent jarvis -p ...`
-# There is one conversation (me/session.json). Talk in the visualizer or here, one at a
-# time: while it is open here, the visualizer shows it and waits; quit here (/exit) to
-# talk in the visualizer again. Runs in auto permission mode unless you pass --permission-mode.
+# jarvis: Jarvis (Claude Code) in this terminal, with the visualizer in your browser.
+#   jarvis [claude options] [prompt]   start Jarvis here and open the visualizer
+#   jarvis --no-ui ...                 without the browser (JARVIS_NO_UI=1 does this too)
+#   jarvis ui                          reopen the visualizer of a running Jarvis
+#   jarvis -p ...                      one-shot: plain `claude --agent jarvis -p ...`
+# The visualizer belongs to this session: its box types into it, it shows the
+# conversation and speaks replies, and it stops when you quit Claude here.
+# Runs in auto permission mode unless you pass --permission-mode.
 set -u
 
 # Resolve the repo folder, following the symlink install puts on your PATH.
@@ -21,10 +19,10 @@ done
 JARVIS_HOME="$(cd "$(dirname "$src")/.." && pwd)"
 ME="$JARVIS_HOME/me"
 
-case "${1:-}" in -h|--help) sed -n '2,11p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,9p' "$0"; exit 0 ;; esac
 
 browser=1; [ "${JARVIS_NO_UI:-}" = 1 ] && browser=0
-oneshot=0; mode=""; want_mode=0; args=()
+oneshot=0; mode=""; want_mode=0; picks_session=0; args=()
 for a in "$@"; do
   if [ "$want_mode" = 1 ]; then mode="$a"; want_mode=0; continue; fi
   case "$a" in
@@ -32,6 +30,7 @@ for a in "$@"; do
     --permission-mode) want_mode=1; continue ;;
     --permission-mode=*) mode="${a#*=}"; continue ;;
     -p|--print) oneshot=1 ;;
+    -c|--continue|-r|--resume|--resume=*|--session-id|--session-id=*) picks_session=1 ;;
   esac
   args+=("$a")
 done
@@ -54,39 +53,32 @@ open_url() {
   fi
 }
 
-start_ui() {   # start the server unless one is running, then open the page
+if [ "${args[0]:-}" = ui ]; then
   set -- $(server)
-  if [ -z "${2:-}" ]; then
-    nohup python3 "$JARVIS_HOME/ui/serve.py" --no-open --cwd "$PWD" --permission-mode "$mode" \
-      >"$ME/ui.log" 2>&1 </dev/null &
-    for _ in $(seq 1 20); do sleep 0.25; set -- $(server); [ -n "${2:-}" ] && break; done
-  fi
-  if [ -n "${2:-}" ]; then open_url "$2"; else echo "jarvis: the visualizer did not start (see $ME/ui.log)" >&2; fi
-}
-
-case "${args[0]:-}" in
-  stop)
-    set -- $(server)
-    if [ -n "${1:-}" ]; then kill "$1" && echo "Jarvis visualizer stopped."; else echo "The visualizer is not running."; fi
-    exit 0 ;;
-  ui) start_ui; exit 0 ;;
-  new) rm -f "$ME/session.json"; args=("${args[@]:1}") ;;
-esac
-
-[ "$browser" = 1 ] && start_ui
-
-# Continue the current conversation (from the visualizer or an earlier terminal) in its own folder.
-resume=()
-IFS="|" read -r sid cwd < <(python3 -c 'import json, os, sys
-d = json.load(open(sys.argv[1])); sid, cwd = d.get("session_id", ""), d.get("cwd", "")
-if sid.replace("-", "").isalnum():
-    print(sid + "|" + (cwd if os.path.isdir(cwd) and "|" not in cwd else ""))' "$ME/session.json" 2>/dev/null)
-if [ -n "${sid:-}" ]; then
-  resume=(--resume "$sid")
-  [ -n "${cwd:-}" ] && cd "$cwd"
+  if [ -n "${2:-}" ]; then open_url "$2"; else echo "Jarvis is not running. Start it with: jarvis"; fi
+  exit 0
 fi
 
-# While Jarvis is open here, the visualizer shows the conversation and holds its own input.
-printf '{"pid": %s}\n' "$$" > "$ME/terminal.json"
-trap 'rm -f "$ME/terminal.json"' EXIT
-JARVIS_SHARED=1 claude --agent jarvis --permission-mode "$mode" ${resume[@]+"${resume[@]}"} ${args[@]+"${args[@]}"}
+# A new session id, so the visualizer can find this conversation's transcript at once.
+sid=""
+if [ "$picks_session" = 0 ]; then
+  sid="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  args=(--session-id "$sid" ${args[@]+"${args[@]}"})
+fi
+
+# A server left over from an earlier run (or an older version) goes; this session gets its own.
+set -- $(server)
+[ -n "${1:-}" ] && kill "$1" 2>/dev/null
+rm -f "$ME/ui.json"
+nohup python3 "$JARVIS_HOME/ui/serve.py" --no-open --cwd "$PWD" ${sid:+--session-id "$sid"} --owner $$ \
+  >"$ME/ui.log" 2>&1 </dev/null &
+ui_pid=$!
+trap 'kill "$ui_pid" 2>/dev/null' EXIT
+if [ "$browser" = 1 ]; then
+  for _ in $(seq 1 40); do set -- $(server); [ -n "${2:-}" ] && break; sleep 0.1; done
+  if [ -n "${2:-}" ]; then open_url "$2"; else echo "jarvis: the visualizer did not start (see $ME/ui.log)" >&2; fi
+fi
+
+# Claude Code runs in this terminal as usual; ui/wrap.py only lets the visualizer type into it.
+JARVIS_SHARED=1 JARVIS_ME="$ME" python3 "$JARVIS_HOME/ui/wrap.py" --info "$ME/term.json" -- \
+  claude --agent jarvis --permission-mode "$mode" ${args[@]+"${args[@]}"}

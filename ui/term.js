@@ -1,12 +1,16 @@
-// The conversation panel: your Jarvis conversation as text, plus a box to talk to it.
-// Messages go to the server (/api/ask), which runs them through Claude Code on the shared
-// conversation; the log is read from that conversation's transcript, so turns taken in a
-// terminal (`jarvis`) show up here too. Exposes window.Term.
+// The conversation panel: the Jarvis session as text, plus a box that types into it.
+// The box goes to the server (/api/ask), which types it into the Claude Code session in
+// your terminal, exactly as if you had typed it there. The log is that session's
+// transcript, so it shows what you type in either place. Exposes window.Term.
+//
+// AUTO-SEND: text that arrives in one go (a paste, or a dictation device "typing" it)
+// is sent by itself a moment later. Normal typing waits for Enter.
 window.Term = (() => {
   'use strict';
   const token = new URLSearchParams(location.search).get('t') || '';
-  let on = {}, logEl, input, sendBtn, stopBtn, newBtn, statusEl;
-  let asking = false, terminal = false, lastSig = '', pending = '';
+  let on = {}, logEl, input, sendBtn, stopBtn, autoBtn, statusEl;
+  let running = true, working = false, workingSince = 0, replyAt = null, lastSig = '', pending = '';
+  let auto = localStorage.getItem('jarvis.autosend') !== 'off', autoTimer = null, burst = [];
 
   async function call(path, body) {
     const res = await fetch(`${path}?t=${encodeURIComponent(token)}`, body === undefined ? { cache: 'no-store' } : {
@@ -20,7 +24,7 @@ window.Term = (() => {
     const el = document.createElement('div');
     el.className = 'msg ' + role;
     const who = document.createElement('b');
-    who.textContent = role === 'user' ? 'YOU' : role === 'assistant' ? 'JARVIS' : role === 'note' ? '' : '·';
+    who.textContent = role === 'user' ? 'YOU' : role === 'assistant' ? 'JARVIS' : '·';
     const body = document.createElement('span');
     body.textContent = role === 'assistant' ? text.replace(/\*\*|__|`/g, '') : text;
     el.append(who, body);
@@ -30,43 +34,61 @@ window.Term = (() => {
   async function refresh() {
     let log;
     try { ({ log } = await call('/api/log')); } catch (e) { return; }
-    const sig = `${log.length}:${log.length ? log[log.length - 1].text.length : 0}:${pending}:${asking}`;
+    const sig = `${log.length}:${log.length ? log[log.length - 1].text.length : 0}:${pending}:${working}:${running}`;
     if (sig === lastSig) return;
     lastSig = sig;
     const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
     const rows = log.map(m => row(m.role, m.text));
-    // Show the message being worked on until the transcript has it.
-    if (pending && !(log.length && log.some(m => m.role === 'user' && m.text.trim() === pending.trim()))) rows.push(row('user', pending));
-    if (asking) rows.push(row('note', 'Jarvis is working…'));
-    if (!rows.length) rows.push(row('note', 'No conversation yet. Say something below, or run jarvis in a terminal.'));
+    if (pending && !log.some(m => m.role === 'user' && m.text.includes(pending.slice(0, 40)))) rows.push(row('user', pending));
+    else pending = '';
+    if (working) rows.push(row('note', 'Jarvis is working…'));
+    if (!rows.length) rows.push(row('note', running ? 'Say something below, or type in your terminal.' : 'Jarvis is not running. Start it in a terminal with: jarvis'));
     logEl.replaceChildren(...rows);
-    if (atBottom || asking) logEl.scrollTop = logEl.scrollHeight;
+    if (atBottom || working) logEl.scrollTop = logEl.scrollHeight;
   }
 
   function paint() {
-    input.disabled = terminal;
-    sendBtn.hidden = asking; stopBtn.hidden = !asking;
-    sendBtn.disabled = terminal; newBtn.disabled = asking || terminal;
-    input.placeholder = terminal
-      ? 'Jarvis is open in your terminal: type there (this log follows along). Quit it there to talk here.'
-      : asking ? 'Jarvis is working… you can type your next message' : 'Talk to Jarvis… (Enter sends, Shift+Enter for a new line)';
-    statusEl.textContent = terminal ? 'OPEN IN TERMINAL' : asking ? 'WORKING' : '';
+    input.disabled = !running;
+    stopBtn.disabled = !running; sendBtn.disabled = !running;
+    autoBtn.textContent = auto ? 'AUTO ✓' : 'AUTO'; autoBtn.classList.toggle('on', auto);
+    input.placeholder = !running ? 'Jarvis is not running. Start it in a terminal with: jarvis'
+      : auto ? 'Talk to Jarvis… paste or dictate and it sends; or type and press Enter'
+      : 'Talk to Jarvis… (Enter sends, Shift+Enter for a new line)';
+    statusEl.textContent = !running ? 'OFFLINE' : working ? 'WORKING' : '';
+  }
+
+  function setWorking(value) {
+    working = value; workingSince = value ? Date.now() : 0;
+    on.busy(value); paint(); lastSig = ''; refresh();
   }
 
   async function submit() {
+    clearTimeout(autoTimer); burst = [];
     const text = input.value.trim();
-    if (!text || asking || terminal) return;
-    asking = true; pending = text; input.value = '';
-    paint(); refresh(); on.busy(true);
+    if (!text || !running) return;
+    input.value = ''; pending = text;
     try {
-      const out = await call('/api/ask', { text });
-      on.reply(out.reply);
+      await call('/api/ask', { text });
+      setWorking(true);
     } catch (e) {
-      logEl.append(row('note', `Not sent: ${e.message}`));
+      pending = '';
       if (!input.value) input.value = text;
-    } finally {
-      asking = false; pending = ''; lastSig = '';
-      paint(); on.busy(false); refresh();
+      logEl.append(row('note', `Not sent: ${e.message}`));
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+  }
+
+  // Text that lands in one go (paste, dictation) sends itself after a short pause.
+  function arrived(chars) {
+    if (!auto) return;
+    const now = Date.now();
+    burst = burst.filter(b => now - b.t < 400); burst.push({ t: now, n: chars });
+    const recent = burst.reduce((sum, b) => sum + b.n, 0);
+    if (chars >= 4 || recent >= 12) {   // more than a person types in that time
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(submit, 900);
+    } else if (autoTimer) {             // they kept typing by hand: let them finish
+      clearTimeout(autoTimer); autoTimer = null;
     }
   }
 
@@ -82,30 +104,40 @@ window.Term = (() => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
       else on.typing();
     });
+    input.addEventListener('input', e => {
+      const n = e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? 99 : (e.data || '').length;
+      if (n) arrived(n);
+    });
     const button = (label, title, fn) => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title;
       b.addEventListener('click', fn); return b;
     };
     sendBtn = button('SEND', 'Send (Enter)', submit);
-    stopBtn = button('STOP', 'Stop the message Jarvis is working on', () => call('/api/cancel', {}).catch(() => {}));
-    newBtn = button('NEW', 'Start a fresh conversation', async () => {
-      try { await call('/api/new', {}); lastSig = ''; refresh(); } catch (e) { logEl.append(row('note', e.message)); }
+    stopBtn = button('STOP', 'Interrupt Jarvis (sends Esc to the session)', async () => {
+      try { await call('/api/stop', {}); } catch (e) { /* not running */ }
+      setWorking(false);
+    });
+    autoBtn = button('AUTO', 'Send pasted or dictated text by itself', () => {
+      auto = !auto; localStorage.setItem('jarvis.autosend', auto ? 'on' : 'off'); paint(); input.focus();
     });
     statusEl = document.createElement('small'); statusEl.id = 'saystatus';
     const side = document.createElement('div'); side.className = 'saybuttons';
-    side.append(sendBtn, stopBtn, newBtn, statusEl);
+    side.append(sendBtn, stopBtn, autoBtn, statusEl);
     bar.append(input, side);
     el.append(logEl, bar);
     paint(); refresh();
-    setInterval(refresh, 1500);
+    setInterval(refresh, 1200);
   }
 
   // Called with each /api/state poll.
   function update(data) {
     if (!data || !input) return;
-    const was = terminal;
-    terminal = !!data.terminal;
-    if (terminal !== was) { lastSig = ''; paint(); refresh(); }
+    const id = data.reply && data.reply.id;
+    if (replyAt === null) replyAt = id || 0;
+    else if (id && id !== replyAt) { replyAt = id; if (working) setWorking(false); }   // the reply is in
+    if (working && Date.now() - workingSince > 20 * 60 * 1000) setWorking(false);
+    const was = running; running = data.running !== false;
+    if (running !== was) { lastSig = ''; paint(); refresh(); }
   }
 
   return { init, update, setTheme: () => {}, fit: () => {}, focus: () => input && !input.disabled && input.focus(),
