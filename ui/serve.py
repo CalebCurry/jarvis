@@ -333,11 +333,64 @@ def watch(server):
 
 # ---------- speak ----------
 
+class Voice:
+    """One Kokoro process that stays loaded (scripts/tts.py --serve), so a sentence takes
+    a fraction of a second instead of reloading the model for every reply."""
+    PY = JARVIS_HOME / ".voice" / ".venv" / "bin" / "python"
+
+    def __init__(self):
+        self.proc, self.lock = None, threading.Lock()
+        want = os.environ.get("JARVIS_VOICE", "")
+        self.name = want if re.fullmatch(r"[a-z][fm]_\w+", want) else ("" if want else "bm_george")
+        self.usable = bool(self.name) and self.PY.exists() and all(
+            (JARVIS_HOME / ".voice" / f).is_file() for f in ("kokoro.onnx", "voices.bin"))
+
+    def _start(self):
+        self.proc = subprocess.Popen([str(self.PY), str(JARVIS_HOME / "scripts" / "tts.py"), "--serve"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     text=True, bufsize=1)
+        if not json.loads(self.proc.stdout.readline() or "{}").get("ready"):
+            raise OSError("voice worker did not start")
+
+    def warm(self):
+        if self.usable:
+            with self.lock:
+                try:
+                    self._start()
+                except (OSError, ValueError):
+                    self.usable = False
+
+    def wav(self, text, path):
+        if not self.usable:
+            return False
+        with self.lock:
+            try:
+                if not self.proc or self.proc.poll() is not None:
+                    self._start()
+                speed = read_voice()["voice_speed"]
+                self.proc.stdin.write(json.dumps({"text": text, "out": path, "voice": self.name, "speed": speed}) + "\n")
+                return bool(json.loads(self.proc.stdout.readline() or "{}").get("ok"))
+            except (OSError, ValueError):
+                self.proc = None
+                return False
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+
+
+VOICE = Voice()
+
+
 def synthesize(text):
-    """Text to WAV bytes with scripts/speak.sh (offline system voice)."""
+    """Text to WAV bytes: the resident Kokoro voice, else scripts/speak.sh."""
     fd, wav = tempfile.mkstemp(prefix="jarvis-voice-", suffix=".wav")
     os.close(fd)
     try:
+        if VOICE.wav(text, wav):
+            audio = Path(wav).read_bytes()
+            if audio:
+                return 200, audio
         done = subprocess.run(["bash", str(JARVIS_HOME / "scripts" / "speak.sh"), "-o", wav],
                               input=text, text=True, capture_output=True, timeout=SPEAK_TIMEOUT)
         audio = Path(wav).read_bytes() if done.returncode == 0 else b""
@@ -424,8 +477,16 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 body = b""
             return self.send_body(200, body, "text/javascript; charset=utf-8")
-        if path == "/api/overlay":     # cheap, polled often so an overlay appears at once
-            return self.send_json(200, read_overlay())
+        if path == "/api/tick":        # cheap, polled often: what changed (overlay, reply, conversation)
+            out = read_overlay()
+            out["reply"] = (read_reply() or {}).get("id")
+            found = transcript_path()
+            try:
+                st = os.stat(found) if found else None
+                out["log"] = "%d:%d" % (st.st_size, st.st_mtime_ns) if st else None
+            except OSError:
+                out["log"] = None
+            return self.send_json(200, out)
         if path == "/overlay":
             try:
                 body = (ME / "overlay.html").read_bytes()
@@ -514,6 +575,7 @@ def main():
     print("Session: %s in %s" % (args.session_id or "?", run["cwd"]), flush=True)
     signal.signal(signal.SIGTERM, _stop)
     threading.Thread(target=watch, args=(server,), daemon=True).start()
+    threading.Thread(target=VOICE.warm, daemon=True).start()
     if not args.no_open:
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
     try:
@@ -522,6 +584,7 @@ def main():
         pass
     finally:
         server.server_close()
+        VOICE.stop()
         if read_json(info).get("pid") == os.getpid():
             try:
                 os.remove(info)

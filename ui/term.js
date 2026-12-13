@@ -10,7 +10,7 @@ window.Term = (() => {
   const token = new URLSearchParams(location.search).get('t') || '';
   let on = {}, logEl, input, sendBtn, stopBtn, autoBtn, statusEl;
   let running = true, working = false, workingSince = 0, replyAt = null, lastSig = '', pending = '';
-  let local = [];   // rows added by the page itself (Term.addLocal), shown after the session's log
+  let local = [], logLen = 0;   // rows the page adds itself (Term.addLocal), kept where they happened
   let auto = localStorage.getItem('jarvis.autosend') !== 'off', autoTimer = null, burst = [];
 
   async function call(path, body) {
@@ -32,17 +32,25 @@ window.Term = (() => {
     return el;
   }
 
+  let fetchSeq = 0;
   async function refresh() {
     let log;
+    const mine = ++fetchSeq;
     try { ({ log } = await call('/api/log')); } catch (e) { return; }
+    if (mine !== fetchSeq) return;   // a newer refresh is on its way
     const sig = `${local.length}:${log.length}:${log.length ? log[log.length - 1].text.length : 0}:${pending}:${working}:${running}`;
     if (sig === lastSig) return;
     lastSig = sig;
     const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
-    const rows = log.map(m => row(m.role, m.text));
+    logLen = log.length;
+    const rows = [];
+    log.forEach((m, i) => {
+      local.filter(l => l.at === i).forEach(l => rows.push(row(l.role, l.text)));
+      rows.push(row(m.role, m.text));
+    });
+    local.filter(l => l.at >= log.length).forEach(l => rows.push(row(l.role, l.text)));
     if (pending && !log.some(m => m.role === 'user' && m.text.includes(pending.slice(0, 40)))) rows.push(row('user', pending));
     else pending = '';
-    local.forEach(m => rows.push(row(m.role, m.text)));
     if (working) rows.push(row('note', 'Jarvis is working…'));
     if (!rows.length) rows.push(row('note', running ? 'Say something below, or type in your terminal.' : 'Jarvis is not running. Start it in a terminal with: jarvis'));
     logEl.replaceChildren(...rows);
@@ -143,10 +151,10 @@ window.Term = (() => {
     if (running !== was) { lastSig = ''; paint(); refresh(); }
   }
 
-  function addLocal(role, text) { local.push({ role, text }); lastSig = ''; refresh(); }
+  function addLocal(role, text) { local.push({ role, text, at: logLen }); lastSig = ''; refresh(); }
 
   // intercept(text): set by a personal me/hud.js; return true to keep text from the session.
-  const api = { init, update, addLocal, intercept: null, setTheme: () => {}, fit: () => {},
+  const api = { init, update, addLocal, poke: () => refresh(), intercept: null, setTheme: () => {}, fit: () => {},
            focus: () => input && !input.disabled && input.focus(),
            inside: target => !!(logEl && (logEl.contains(target) || target.closest('#say'))) };
   return api;

@@ -134,16 +134,25 @@
     if (!overlayFrame() || overlayFrame().style.visibility !== 'visible') return;
     overlayOpenUntil = Date.now() + 3000; loadOverlay(overlayLoaded);   // reload: ready to play again
   }
-  async function pollOverlay() {
-    if (SIDE) return;
+  // One cheap check four times a second: a new reply, new conversation text or an overlay
+  // shows up at once instead of waiting for the slower full refresh.
+  let tickReply, tickLog, ticking = false;
+  async function tick() {
+    if (SIDE || ticking) return;
+    ticking = true;
     try {
-      const o = await api('/api/overlay');
+      const o = await api('/api/tick');
       if (o.overlay !== overlayLoaded) loadOverlay(o.overlay);
       if (overlayShown !== undefined && o.overlay_show && o.overlay_show !== overlayShown) showOverlay();
       overlayShown = o.overlay_show || null;
-    } catch (e) {}
+      if (tickLog !== undefined && o.log !== tickLog) Term.poke();
+      tickLog = o.log;
+      if (tickReply !== undefined && o.reply !== tickReply) refresh();
+      tickReply = o.reply;
+    } catch (e) { /* server gone: the slow refresh reports it */ }
+    ticking = false;
   }
-  setInterval(pollOverlay, 250); pollOverlay();
+  setInterval(tick, 250); tick();
   window.Jarvis = { showOverlay };   // for a personal me/hud.js
   addEventListener('message', e => { if (e.origin === location.origin && e.data === 'jarvis-overlay-close') hideOverlay(); });
   addEventListener('keydown', e => { if (e.key === 'Escape') hideOverlay(); });
@@ -250,13 +259,26 @@
     let spoken = forSpeech(text).trim();
     if (spoken.length > 900) spoken = spoken.slice(0, 900).replace(/\s\S*$/, '') + '. The rest is on screen.';
     if (!spoken) return;
+    // The first sentence is made and played on its own, so the voice starts at once;
+    // the rest is made while it plays.
+    const cut = spoken.search(/[.!?](\s|$)/);
+    const first = cut > 0 && cut < spoken.length - 2 ? spoken.slice(0, cut + 1) : spoken;
+    const rest = spoken.slice(first.length).trim();
     let buffer = null;
-    try { buffer = await serverVoice(spoken); } catch (e) { /* fall back below */ }
+    try { buffer = await serverVoice(first); } catch (e) { /* fall back below */ }
     if (run !== speakRun) return;   // hushed or replaced while the audio was being made
     talking = true; settle();
-    if (buffer) playBuffer(buffer, done);
-    else if (synth) browserVoice(spoken, done);
-    else setTimeout(done, Math.min(9000, 900 + spoken.length * 45));
+    if (!buffer) {
+      if (synth) browserVoice(spoken, done);
+      else setTimeout(done, Math.min(9000, 900 + spoken.length * 45));
+      return;
+    }
+    const next = rest ? serverVoice(rest).catch(() => null) : Promise.resolve(null);
+    playBuffer(buffer, async () => {
+      const more = await next;
+      if (run !== speakRun) return;
+      if (more) playBuffer(more, done); else done();
+    });
   }
 
   function hush() {
