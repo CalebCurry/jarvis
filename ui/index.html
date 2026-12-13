@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>JARVIS</title>
+<link rel="stylesheet" href="style.css?t=__TOKEN__">
+</head>
+<body data-mode="idle" data-view="all" data-theme="core">
+<canvas id="orb" aria-hidden="true"></canvas>
+<div class="fx scanlines" aria-hidden="true"></div>
+<div class="fx vignette" aria-hidden="true"></div>
+<div class="fx frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<header id="top">
+  <div class="brand">
+    <b>JARVIS</b>
+    <small>Personal chief of staff &middot; delegation core online</small>
+  </div>
+  <div id="banner" role="status" hidden></div>
+  <div class="clock"><b id="time">--:--:--</b><small id="date"></small></div>
+</header>
+
+<aside id="left" class="column">
+  <section class="panel lastreply"><h2>Last reply</h2><div id="reply" aria-live="polite"></div></section>
+  <section class="panel fire" id="p-fire"><h2>On fire <span class="count" id="n-fire"></span></h2><ul id="l-fire"></ul></section>
+  <section class="panel wait"><h2>Waiting on you <span class="count" id="n-wait"></span></h2><ul id="l-wait"></ul></section>
+  <section class="panel"><h2>Running</h2><ul id="l-run"></ul></section>
+</aside>
+
+<aside id="right" class="column">
+  <section class="panel next"><h2>Do next</h2><p id="next">&mdash;</p></section>
+  <section class="panel focus"><h2>Focus today</h2><ul id="l-focus"></ul></section>
+  <section class="panel queue"><h2>Queue</h2><ul id="l-queue"></ul></section>
+  <section class="panel diag"><h2>Diagnostics <span class="count" id="updated"></span></h2><div id="diag"></div></section>
+</aside>
+
+<aside id="drawer" hidden aria-label="Everything Jarvis manages">
+  <div class="list"><input id="find" type="search" placeholder="SEARCH" autocomplete="off" spellcheck="false"><div id="items"></div></div>
+  <div class="view" id="view" hidden><button id="viewclose" type="button">CLOSE</button><h3 id="viewtitle"></h3><div id="viewmeta"></div><pre id="viewbody"></pre></div>
+</aside>
+
+<main id="terminal" aria-label="Jarvis terminal session">
+  <div id="xterm"></div>
+  <div id="termnote" hidden></div>
+</main>
+
+<footer id="console">
+  <div id="status">STANDING BY</div>
+  <div class="controls">
+    <button id="voice" type="button" title="Read Jarvis's replies aloud">VOICE OFF</button>
+    <label id="speedbox" title="How fast Jarvis talks">SPEED <input id="speed" type="range" min="0.7" max="1.6" step="0.05" value="1"> <span id="speedval">1.0x</span></label>
+    <button id="browse" type="button">BROWSE</button>
+    <button id="vis" type="button" title="Let the orb react to your microphone">MIC VISUALS</button>
+    <button id="full" type="button" title="Toggle full screen">FULL SCREEN</button>
+    <button id="theme" type="button" title="Next theme (Option+T)">THEME · CORE</button>
+    <button id="span" type="button" title="Spread across every screen (Ctrl+Shift+S)">SPAN SCREENS</button>
+  </div>
+  <div id="hint"></div>
+</footer>
+
+<div id="spanhelp" hidden></div>
+<div id="fade" aria-hidden="true"></div>
+
+<div id="engage">&#9655; CLICK OR PRESS ANY KEY TO ENGAGE</div>
+
+<div id="boot" aria-hidden="true">
+  <pre id="bootlog"></pre>
+  <h1 id="online">JARVIS ONLINE</h1>
+</div>
+
+<script src="themes.js?t=__TOKEN__"></script>
+<script src="orb.js?t=__TOKEN__"></script>
+<script src="span.js?t=__TOKEN__"></script>
+<script src="term.js?t=__TOKEN__"></script>
+<script src="app.js?t=__TOKEN__"></script>
+</body>
+</html>

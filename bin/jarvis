@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# jarvis: your Jarvis conversation, in this terminal and in the visualizer.
+#   jarvis [prompt]      open the visualizer, then continue your Jarvis conversation here
+#   jarvis new [prompt]  the same, starting a fresh conversation
+#   jarvis ui            open the visualizer only
+#   jarvis stop          stop the visualizer server
+#   jarvis --no-ui ...   skip the visualizer (JARVIS_NO_UI=1 does this too)
+#   jarvis -p ...        one-shot: plain `claude --agent jarvis -p ...`
+# There is one conversation (me/session.json). Talk in the visualizer or here, one at a
+# time: while it is open here, the visualizer shows it and waits; quit here (/exit) to
+# talk in the visualizer again. Runs in auto permission mode unless you pass --permission-mode.
+set -u
+
+# Resolve the repo folder, following the symlink install puts on your PATH.
+src="$0"
+while [ -L "$src" ]; do
+  dir="$(cd "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+JARVIS_HOME="$(cd "$(dirname "$src")/.." && pwd)"
+ME="$JARVIS_HOME/me"
+
+case "${1:-}" in -h|--help) sed -n '2,11p' "$0"; exit 0 ;; esac
+
+browser=1; [ "${JARVIS_NO_UI:-}" = 1 ] && browser=0
+oneshot=0; mode=""; want_mode=0; args=()
+for a in "$@"; do
+  if [ "$want_mode" = 1 ]; then mode="$a"; want_mode=0; continue; fi
+  case "$a" in
+    --no-ui) browser=0; continue ;;
+    --permission-mode) want_mode=1; continue ;;
+    --permission-mode=*) mode="${a#*=}"; continue ;;
+    -p|--print) oneshot=1 ;;
+  esac
+  args+=("$a")
+done
+mode="${mode:-auto}"
+
+if [ "$oneshot" = 1 ] || ! command -v python3 >/dev/null 2>&1 || [ ! -d "$ME" ]; then
+  exec claude --agent jarvis --permission-mode "$mode" ${args[@]+"${args[@]}"}
+fi
+
+# Print "<pid> <url>" for a live visualizer server; nothing otherwise.
+server() {
+  python3 -c 'import json, os, sys
+d = json.load(open(sys.argv[1])); os.kill(d["pid"], 0); print(d["pid"], d["url"])' "$ME/ui.json" 2>/dev/null
+}
+
+open_url() {
+  if command -v open >/dev/null 2>&1; then open "$1"
+  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 &
+  else echo "Visualizer: $1"
+  fi
+}
+
+start_ui() {   # start the server unless one is running, then open the page
+  set -- $(server)
+  if [ -z "${2:-}" ]; then
+    nohup python3 "$JARVIS_HOME/ui/serve.py" --no-open --cwd "$PWD" --permission-mode "$mode" \
+      >"$ME/ui.log" 2>&1 </dev/null &
+    for _ in $(seq 1 20); do sleep 0.25; set -- $(server); [ -n "${2:-}" ] && break; done
+  fi
+  if [ -n "${2:-}" ]; then open_url "$2"; else echo "jarvis: the visualizer did not start (see $ME/ui.log)" >&2; fi
+}
+
+case "${args[0]:-}" in
+  stop)
+    set -- $(server)
+    if [ -n "${1:-}" ]; then kill "$1" && echo "Jarvis visualizer stopped."; else echo "The visualizer is not running."; fi
+    exit 0 ;;
+  ui) start_ui; exit 0 ;;
+  new) rm -f "$ME/session.json"; args=("${args[@]:1}") ;;
+esac
+
+[ "$browser" = 1 ] && start_ui
+
+# Continue the current conversation (from the visualizer or an earlier terminal) in its own folder.
+resume=()
+IFS="|" read -r sid cwd < <(python3 -c 'import json, os, sys
+d = json.load(open(sys.argv[1])); sid, cwd = d.get("session_id", ""), d.get("cwd", "")
+if sid.replace("-", "").isalnum():
+    print(sid + "|" + (cwd if os.path.isdir(cwd) and "|" not in cwd else ""))' "$ME/session.json" 2>/dev/null)
+if [ -n "${sid:-}" ]; then
+  resume=(--resume "$sid")
+  [ -n "${cwd:-}" ] && cd "$cwd"
+fi
+
+# While Jarvis is open here, the visualizer shows the conversation and holds its own input.
+printf '{"pid": %s}\n' "$$" > "$ME/terminal.json"
+trap 'rm -f "$ME/terminal.json"' EXIT
+claude --agent jarvis --permission-mode "$mode" ${resume[@]+"${resume[@]}"} ${args[@]+"${args[@]}"}

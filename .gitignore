@@ -1,0 +1,10 @@
+me/
+.voice/
+.claude/
+.DS_Store
+*.bak
+__pycache__/
+*.pyc
+*.tmp
+*.log
+.env
