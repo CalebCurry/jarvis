@@ -112,6 +112,16 @@ def write_theme(name):
     return 200, {"theme": name}
 
 
+def read_overlay():
+    """me/overlay.html is a page the HUD keeps preloaded; touching me/overlay-show shows it."""
+    def stamp(name):
+        try:
+            return (ME / name).stat().st_mtime_ns
+        except OSError:
+            return None
+    return {"overlay": stamp("overlay.html"), "overlay_show": stamp("overlay-show")}
+
+
 def read_state():
     projects, agents = read_connections()
     out = {"updated": None, "sections": {}, "raw": "", "projects": projects,
@@ -119,6 +129,7 @@ def read_state():
            "theme": read_theme(), "themes": list(THEMES)}
     out.update(read_voice())
     out.update(running=session_running(), reply=read_reply())
+    out.update(read_overlay())
     path = ME / "state.md"
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
@@ -294,7 +305,9 @@ def conversation(path, limit=80):
                             tools.append(block.get("name") or "tool")
                 text = "\n".join(p for p in parts if p).strip()
                 startup = role == "user" and "scripts/context.sh" in text and text.startswith("Run ")   # the agent's opening instruction
-                if text and not startup and not (text.startswith("<") and role == "user"):   # skip command wrappers, system notes
+                hidden = role == "user" and (text.startswith(("<", "/", "Base directory for this skill"))
+                                             or "<command-name>" in text)   # slash commands, skill bodies, system notes
+                if text and not startup and not hidden:
                     out.append({"role": role, "text": text[:4000]})
                 out += [{"role": "tool", "text": name} for name in tools]
     except (OSError, TypeError):
@@ -348,16 +361,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # request lines carry the token; keep them out of logs
         pass
 
-    def send_body(self, code, body, ctype):
+    def send_body(self, code, body, ctype, framed=False):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                         "connect-src 'self'; frame-ancestors 'none'")
+        if framed:   # the overlay page: framed by the HUD only, its own inline script, no network
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+                             "style-src 'unsafe-inline'; img-src data:; media-src data:; frame-ancestors 'self'")
+        else:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             "connect-src 'self'; frame-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -400,6 +418,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/log":         # the conversation so far, as plain text (read-only)
             found = transcript_path()
             return self.send_json(200, {"log": conversation(found) if found else []})
+        if path == "/me.js":           # optional personal extension: me/hud.js (gitignored)
+            try:
+                body = (ME / "hud.js").read_bytes()
+            except OSError:
+                body = b""
+            return self.send_body(200, body, "text/javascript; charset=utf-8")
+        if path == "/api/overlay":     # cheap, polled often so an overlay appears at once
+            return self.send_json(200, read_overlay())
+        if path == "/overlay":
+            try:
+                body = (ME / "overlay.html").read_bytes()
+            except OSError:
+                return self.send_json(404, {"error": "not found"})
+            return self.send_body(200, body, "text/html; charset=utf-8", framed=True)
         if path in STATIC:
             name, ctype = STATIC[path]
             try:

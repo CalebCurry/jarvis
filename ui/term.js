@@ -10,6 +10,7 @@ window.Term = (() => {
   const token = new URLSearchParams(location.search).get('t') || '';
   let on = {}, logEl, input, sendBtn, stopBtn, autoBtn, statusEl;
   let running = true, working = false, workingSince = 0, replyAt = null, lastSig = '', pending = '';
+  let local = [];   // rows added by the page itself (Term.addLocal), shown after the session's log
   let auto = localStorage.getItem('jarvis.autosend') !== 'off', autoTimer = null, burst = [];
 
   async function call(path, body) {
@@ -34,13 +35,14 @@ window.Term = (() => {
   async function refresh() {
     let log;
     try { ({ log } = await call('/api/log')); } catch (e) { return; }
-    const sig = `${log.length}:${log.length ? log[log.length - 1].text.length : 0}:${pending}:${working}:${running}`;
+    const sig = `${local.length}:${log.length}:${log.length ? log[log.length - 1].text.length : 0}:${pending}:${working}:${running}`;
     if (sig === lastSig) return;
     lastSig = sig;
     const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
     const rows = log.map(m => row(m.role, m.text));
     if (pending && !log.some(m => m.role === 'user' && m.text.includes(pending.slice(0, 40)))) rows.push(row('user', pending));
     else pending = '';
+    local.forEach(m => rows.push(row(m.role, m.text)));
     if (working) rows.push(row('note', 'Jarvis is working…'));
     if (!rows.length) rows.push(row('note', running ? 'Say something below, or type in your terminal.' : 'Jarvis is not running. Start it in a terminal with: jarvis'));
     logEl.replaceChildren(...rows);
@@ -66,7 +68,8 @@ window.Term = (() => {
     clearTimeout(autoTimer); burst = [];
     const text = input.value.trim();
     if (!text || !running) return;
-    input.value = ''; pending = text;
+    if (api.intercept && api.intercept(text)) { input.value = ''; return; }   // handled by a personal me/hud.js
+    input.value = ''; pending = text.startsWith('/') ? '' : text;   // slash commands stay out of the log
     try {
       await call('/api/ask', { text });
       setWorking(true);
@@ -140,6 +143,11 @@ window.Term = (() => {
     if (running !== was) { lastSig = ''; paint(); refresh(); }
   }
 
-  return { init, update, setTheme: () => {}, fit: () => {}, focus: () => input && !input.disabled && input.focus(),
+  function addLocal(role, text) { local.push({ role, text }); lastSig = ''; refresh(); }
+
+  // intercept(text): set by a personal me/hud.js; return true to keep text from the session.
+  const api = { init, update, addLocal, intercept: null, setTheme: () => {}, fit: () => {},
+           focus: () => input && !input.disabled && input.focus(),
            inside: target => !!(logEl && (logEl.contains(target) || target.closest('#say'))) };
+  return api;
 })();

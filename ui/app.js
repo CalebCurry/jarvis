@@ -112,6 +112,42 @@
     $('speed').value = data.voice_speed; $('speedval').textContent = `${Number(data.voice_speed).toFixed(2)}x`;
   }
 
+  // ---------- overlay: me/overlay.html stays loaded (hidden); touching me/overlay-show plays it ----------
+  let overlayLoaded = null, overlayShown, overlayOpenUntil = 0;
+  function overlayFrame() { return document.getElementById('overlay'); }
+  function loadOverlay(stamp) {
+    const old = overlayFrame(); if (old) old.remove();
+    overlayLoaded = stamp; if (!stamp) return;
+    const f = document.createElement('iframe');
+    f.id = 'overlay'; f.src = `/overlay?t=${encodeURIComponent(TOKEN)}&v=${stamp}`;
+    f.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:99999;background:#000;visibility:hidden';
+    f.addEventListener('load', () => { f.dataset.ready = '1'; if (f.dataset.play) showOverlay(); });
+    document.body.appendChild(f);
+  }
+  function showOverlay() {
+    const f = overlayFrame(); if (!f) return;
+    f.style.visibility = 'visible'; overlayOpenUntil = Date.now() + 60000;
+    if (!f.dataset.ready) { f.dataset.play = '1'; return; }   // starts as soon as it has loaded
+    try { f.contentWindow.postMessage('jarvis-overlay-start', location.origin); f.contentWindow.focus(); } catch (e) {}
+  }
+  function hideOverlay() {
+    if (!overlayFrame() || overlayFrame().style.visibility !== 'visible') return;
+    overlayOpenUntil = Date.now() + 3000; loadOverlay(overlayLoaded);   // reload: ready to play again
+  }
+  async function pollOverlay() {
+    if (SIDE) return;
+    try {
+      const o = await api('/api/overlay');
+      if (o.overlay !== overlayLoaded) loadOverlay(o.overlay);
+      if (overlayShown !== undefined && o.overlay_show && o.overlay_show !== overlayShown) showOverlay();
+      overlayShown = o.overlay_show || null;
+    } catch (e) {}
+  }
+  setInterval(pollOverlay, 250); pollOverlay();
+  window.Jarvis = { showOverlay };   // for a personal me/hud.js
+  addEventListener('message', e => { if (e.origin === location.origin && e.data === 'jarvis-overlay-close') hideOverlay(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') hideOverlay(); });
+
   function render() {
     if (data && data.theme && Date.now() > themeHold) applyTheme(data.theme);
     if (!SIDE && data) {
@@ -232,7 +268,7 @@
   function onReply(text) {
     $('reply').textContent = text.replace(/\*\*|__|`|^#+\s*/gm, '').replace(/\n{3,}/g, '\n\n').trim();
     Span.post({ type: 'reply', reply: $('reply').textContent });
-    if (data && data.voice) speak(text); else settle();
+    if (data && data.voice && Date.now() > overlayOpenUntil) speak(text); else settle();   // an overlay brings its own sound
   }
 
   async function setVoice(change) {
