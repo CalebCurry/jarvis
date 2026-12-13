@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook, after every Jarvis turn:
-# 1. Records the conversation in me/session.json, so the visualizer and `jarvis` in a
-#    terminal both continue the same one.
+# 1. In a session started by `jarvis` (JARVIS_SHARED=1), records the conversation in
+#    me/session.json, so the visualizer and the terminal continue the same one.
 # 2. Speaks the reply when me/voice-on says "on". With the visualizer running, the
 #    reply goes to it instead (me/reply.json), so it is spoken exactly once.
 # Returns at once (speech runs in the background) and never writes to stdout.
@@ -12,7 +12,7 @@ command -v python3 >/dev/null 2>&1 || exit 0
 [ -d "$ME" ] || exit 0
 HOOK="$(cat)"
 
-HOOK="$HOOK" python3 -c 'import json, os, sys, time
+[ "${JARVIS_SHARED:-}" = 1 ] && HOOK="$HOOK" python3 -c 'import json, os, sys, time
 try:
     hook = json.loads(os.environ["HOOK"])
 except ValueError:

@@ -89,4 +89,4 @@ fi
 # While Jarvis is open here, the visualizer shows the conversation and holds its own input.
 printf '{"pid": %s}\n' "$$" > "$ME/terminal.json"
 trap 'rm -f "$ME/terminal.json"' EXIT
-claude --agent jarvis --permission-mode "$mode" ${resume[@]+"${resume[@]}"} ${args[@]+"${args[@]}"}
+JARVIS_SHARED=1 claude --agent jarvis --permission-mode "$mode" ${resume[@]+"${resume[@]}"} ${args[@]+"${args[@]}"}
