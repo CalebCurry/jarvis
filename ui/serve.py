@@ -122,7 +122,26 @@ def read_overlay():
     return {"overlay": stamp("overlay.html"), "overlay_show": stamp("overlay-show")}
 
 
+def private():
+    """me/private says on: the screen may be recorded, so the page shows no personal details."""
+    try:
+        return "on" in (ME / "private").read_text(encoding="utf-8").lower().split()
+    except OSError:
+        return False
+
+
 def read_state():
+    if private():
+        out = read_state_full()
+        out["raw"] = ""
+        out["sections"] = {k: ["(hidden)"] * len(v) for k, v in out["sections"].items()}
+        out["projects"], out["agents"] = [], []
+        out["private"] = True
+        return out
+    return read_state_full()
+
+
+def read_state_full():
     projects, agents = read_connections()
     out = {"updated": None, "sections": {}, "raw": "", "projects": projects,
            "agents": agents, "stale": True, "missing": False, "age_seconds": None,
@@ -236,8 +255,8 @@ def transcript_path():
     rec = read_json(ME / "session.json")
     if rec.get("updated", 0) >= run["started"] - 5:
         path = rec.get("transcript_path")
-        if isinstance(path, str) and os.path.isfile(path):
-            return path
+        # After /clear the new transcript may not exist yet: show nothing, not the old one.
+        return path if isinstance(path, str) and os.path.isfile(path) else None
     sid = run["session_id"]
     if not sid:
         return None
@@ -460,6 +479,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             run["polled"] = time.time()
             return self.send_json(200, read_state())
+        if path in ("/api/inventory", "/api/item") and private():
+            return self.send_json(200, {"private": True}) if path == "/api/inventory" else self.send_json(404, {"error": "hidden in private mode"})
         if path == "/api/inventory":   # read-only: what Jarvis manages, plus live session numbers
             out = inventory.listing()
             out["metrics"] = inventory.metrics(transcript_path())

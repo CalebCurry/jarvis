@@ -2,6 +2,9 @@
 # Print Jarvis's startup context: date, state, profile, connections, memory index.
 ME="$(cd "$(dirname "$0")/.." && pwd)/me"
 echo "Date: $(date '+%A %Y-%m-%d %H:%M')"
+if grep -qiw on "$ME/private" 2>/dev/null; then
+  echo "PRIVATE MODE: on. The screen may be recorded. Keep every reply generic (see Private mode); never repeat the names, emails, amounts or paths below."
+fi
 INIT=1
 if [ ! -f "$ME/profile.md" ] || grep -q 'jarvis:uninitialized' "$ME/profile.md"; then
   INIT=0
