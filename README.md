@@ -54,9 +54,11 @@ This downloads a free, offline neural voice (Kokoro), about 250 MB including its
 - **The conversation** in the middle is read from the session's transcript, so it shows what you type in either place.
 - **The box** types into the terminal session, exactly as if you had typed it there. Press Enter to send. With AUTO on (the default), pasted or dictated text sends by itself, so a dictation device just works. STOP interrupts Jarvis (Esc).
 - **Around it:** replies spoken aloud (VOICE), your state page, connected agents, live session stats, and BROWSE (skills, memories, agents, projects, playbooks).
+- **Voice keys:** X stops the reply being spoken, V flips VOICE (while the talk box is empty). MUTE silences the page without changing the voice setting.
+- **Hidden mode:** the HIDDEN button under the date switches private mode (`me/private`): the page masks personal details and Jarvis keeps replies generic.
 - **Lifetime:** quit Claude in the terminal, or close the window, and the visualizer stops; the next `jarvis` starts fresh. Resume an older conversation with `jarvis --resume`.
 - It runs on your Claude Code login; no API key is needed.
-- Themes: `/theme` lists them (core, matrix, synthwave, hive, villain, halo); `/theme <name>` switches live, or press Option+T in the page.
+- Themes: `/theme` lists them (core, matrix, synthwave, hive, villain, halo); `/theme <name>` switches live. In the page, THEME opens the list (hover to preview, click to keep), and Option+T goes to the next one.
 - The page can span multiple monitors (Chrome/Edge: the SPAN SCREENS button, which asks once for window-management permission).
 - The mic button is optional. If you use it, Chrome and Edge send the audio to the browser vendor for speech recognition.
 

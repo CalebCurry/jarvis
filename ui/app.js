@@ -21,7 +21,8 @@
     'Attaching to the live session .......... OK',
   ];
 
-  let theme = 'core', themeHold = 0, voiceHold = 0;
+  let theme = 'core', themeHold = 0, voiceHold = 0, themeSaved = null;   // themeSaved: set while the theme list previews
+  let muted = localStorage.getItem('jarvis.mute') === 'on';   // this page only; me/voice-on stays as it is
   let data = null, mode = 'idle', engaged = false, linkLost = false, nodesKey = '';
   let voice = null, audio = null, playing = null, serverTts = null, speakRun = 0, talking = false, micStream = null;
   let asking = false, lastKey = 0, thinkingSince = 0, replySeen;   // for the orb's state
@@ -39,7 +40,7 @@
   }
 
   const hint = text => { $('hint').textContent = text; };
-  const defaultHint = () => hint('Your Jarvis session · type, paste or dictate below, or use the terminal · Ctrl+Shift+S spans screens · Option+T theme'
+  const defaultHint = () => hint('Your Jarvis session · type, paste or dictate below, or use the terminal · X stops speech · V voice · Ctrl+Shift+S spans screens · Option+T theme'
 );
 
   // ---------- themes ----------
@@ -63,12 +64,34 @@
     $('fade').classList.add('on'); setTimeout(swap, 400);   // dip to black, swap, come back
   }
 
-  function nextTheme() {
-    applyTheme(Themes.list[(Themes.list.indexOf(theme) + 1) % Themes.list.length]);
+  function chooseTheme(name, instant) {
+    applyTheme(name, instant);
     themeHold = Date.now() + 4000;   // don't let a poll that was already in flight undo it
     Span.post({ type: 'theme', theme });
     hint(`Theme: ${theme} · ${Themes.get(theme).vibe}`);
     api('/api/theme', { theme }).catch(e => hint(`Theme not saved: ${e.message}`));
+  }
+
+  const nextTheme = () => chooseTheme(Themes.list[(Themes.list.indexOf(theme) + 1) % Themes.list.length]);
+
+  // The theme list: hovering one previews it live, moving off puts the saved one back, a click keeps it.
+  function themeList(open) {
+    const box = $('themelist');
+    if (open === !box.hidden) return;
+    if (!open) { if (themeSaved) applyTheme(themeSaved, true); themeSaved = null; }
+    else {
+      themeSaved = theme; box.textContent = '';
+      for (const name of Themes.list) {
+        const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'option');
+        b.textContent = name; b.classList.toggle('on', name === theme);
+        b.append(Object.assign(document.createElement('small'), { textContent: Themes.get(name).vibe }));
+        b.addEventListener('mouseenter', () => applyTheme(name, true));
+        b.addEventListener('focus', () => applyTheme(name, true));
+        b.addEventListener('click', e => { e.stopPropagation(); themeSaved = null; themeList(false); chooseTheme(name, true); Term.focus(); });
+        box.append(b);
+      }
+    }
+    box.hidden = !open; $('theme').classList.toggle('on', open); $('theme').setAttribute('aria-expanded', String(open));
   }
 
   function setMode(next) {
@@ -158,7 +181,8 @@
   addEventListener('keydown', e => { if (e.key === 'Escape') hideOverlay(); });
 
   function render() {
-    if (data && data.theme && Date.now() > themeHold) applyTheme(data.theme);
+    if (data && data.theme && Date.now() > themeHold && !themeSaved) applyTheme(data.theme);
+    $('private').textContent = data && data.private ? 'HIDDEN · ON' : 'HIDDEN · OFF'; $('private').classList.toggle('on', !!(data && data.private));
     if (!SIDE && data) {
       Term.update(data);
       const id = data.reply && data.reply.id;
@@ -290,7 +314,7 @@
   function onReply(text) {
     $('reply').textContent = text.replace(/\*\*|__|`|^#+\s*/gm, '').replace(/\n{3,}/g, '\n\n').trim();
     Span.post({ type: 'reply', reply: $('reply').textContent });
-    if (data && data.voice && Date.now() > overlayOpenUntil) speak(text); else settle();   // an overlay brings its own sound
+    if (data && data.voice && !muted && Date.now() > overlayOpenUntil) speak(text); else settle();   // an overlay brings its own sound
   }
 
   async function setVoice(change) {
@@ -299,6 +323,18 @@
     catch (e) { hint(`Voice setting not saved: ${e.message}`); }
     if (data && !data.voice) hush();
     settle();
+  }
+
+  function mute(on) {   // silences this page now without touching the voice setting
+    muted = on; localStorage.setItem('jarvis.mute', on ? 'on' : 'off');
+    $('mute').textContent = on ? 'MUTED' : 'MUTE'; $('mute').classList.toggle('on', on);
+    if (on) hush();
+    settle();
+  }
+
+  async function setPrivate(on) {   // hidden mode: writes me/private, which the agent reads too
+    try { await api('/api/private', { on }); } catch (e) { hint(`Hidden mode not saved: ${e.message}`); }
+    await refresh(); inventory();
   }
 
   // ---------- what the orb shows ----------
@@ -485,6 +521,16 @@
       engage();
       const span = e.ctrlKey && e.shiftKey && e.code === 'KeyS', next = e.altKey && e.code === 'KeyT' && !e.metaKey && !e.ctrlKey;
       if (e.key === 'Escape' && !$('drawer').hidden && e.target.closest('#drawer')) { e.preventDefault(); e.stopPropagation(); return browse(false); }
+      if (e.key === 'Escape' && !$('themelist').hidden) { e.preventDefault(); e.stopPropagation(); return themeList(false); }
+      // X stops the voice, V flips VOICE: plain key presses only, never while text is being typed
+      // (the talk box keeps focus, so an empty talk box still counts as not typing).
+      const field = e.target.closest('input, textarea, [contenteditable]');
+      const free = !field || (field.closest('#say') && !field.value);
+      if (free && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && (e.code === 'KeyX' || e.code === 'KeyV')) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.code === 'KeyX') { hush(); settle(); hint('Voice stopped'); } else $('voice').click();
+        return;
+      }
       if (!span && !next) { if (!e.target.closest('input')) Term.focus(); return; }
       e.preventDefault(); e.stopPropagation();
       if (span) spanScreens(); else nextTheme();
@@ -498,7 +544,11 @@
     $('viewclose').addEventListener('click', () => { $('view').hidden = true; openId = ''; listItems(); });
     $('vis').addEventListener('click', () => micVisuals(!micStream));
     $('span').addEventListener('click', spanScreens);
-    $('theme').addEventListener('click', nextTheme);
+    $('theme').addEventListener('click', e => { e.stopPropagation(); themeList($('themelist').hidden); });
+    $('themelist').addEventListener('mouseleave', () => { if (themeSaved) applyTheme(themeSaved, true); });
+    addEventListener('click', e => { if (!e.target.closest('.pick')) themeList(false); });
+    $('mute').addEventListener('click', () => mute(!muted));
+    $('private').addEventListener('click', () => setPrivate(!(data && data.private)));
     $('full').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); else fullscreen(); });
   }
 
@@ -506,7 +556,7 @@
   Orb.init($('orb'), Themes.get(theme)); Orb.setView(VIEW);
   if (synth) { pickVoice(); synth.onvoiceschanged = pickVoice; }
   if (!SIDE) { startTerminal(); layout(); }
-  paint(); wire(); sync(); boot(); defaultHint();
+  paint(); wire(); sync(); boot(); defaultHint(); if (!SIDE) mute(muted);
   clock(); setInterval(clock, 1000);
   diagnostics(); if (SIDE) Span.listen(msg => { if (msg.type === 'inventory') { inv = msg.inv; diagnostics(); } }); else { inventory(); setInterval(inventory, 5000); }
   if (params.get('demo_open')) setTimeout(() => { browse(true); showItem(params.get('demo_open')); }, 600);   // for screenshots

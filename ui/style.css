@@ -37,6 +37,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .clock { text-align: right; }
 .clock b { font: 700 30px/1 var(--display); letter-spacing: .14em; color: var(--text);
   font-variant-numeric: tabular-nums; text-shadow: 0 0 14px var(--c-dim); }
+#private { margin-top: 3px; padding: 1px 7px; font-size: 9px; line-height: 1.2; }
+#private.on { background: var(--amber); border-color: var(--amber); color: #1a0d00; box-shadow: 0 0 20px rgba(255, 160, 40, .45); }
 #banner { padding: 7px 18px; border: 1px solid var(--amber); color: var(--amber); letter-spacing: .2em;
   font-size: 11px; text-transform: uppercase; background: rgba(255, 160, 40, .1);
   box-shadow: 0 0 22px rgba(255, 160, 40, .25); animation: blink 2.4s ease-in-out infinite; }
@@ -105,6 +107,17 @@ button, #speedbox { font: 10px var(--mono); letter-spacing: .16em; color: var(--
 button { cursor: pointer; }
 button:hover, button.on { background: var(--c); color: #021018; box-shadow: 0 0 20px var(--c-dim); }
 button:focus-visible { box-shadow: 0 0 0 1px var(--c), 0 0 20px var(--c-dim); }
+/* the theme list opens above its button: hover previews, click keeps */
+.pick { position: relative; display: flex; }
+.pick #theme { flex: 1; }
+#themelist { position: absolute; z-index: 20; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: 250px;
+  padding: 6px; display: flex; flex-direction: column; gap: 2px; text-align: left; background: rgba(2, 10, 18, .94);
+  border: 1px solid var(--c-dim); box-shadow: 0 0 26px var(--c-faint); }
+#themelist button { border: 0; border-left: 2px solid transparent; background: none; color: var(--text); text-align: left;
+  padding: 6px 9px; font-size: 11px; letter-spacing: .2em; }
+#themelist button:hover, #themelist button:focus-visible { border-left-color: var(--c); background: var(--c-faint); color: var(--text); box-shadow: none; }
+#themelist button.on { border-left-color: var(--c); color: var(--c); background: none; box-shadow: none; }
+#themelist small { display: block; margin-top: 2px; font-size: 9px; letter-spacing: .12em; text-transform: none; color: var(--c-dim); }
 #speedbox { display: flex; align-items: center; gap: 7px; }
 #speed { width: 86px; accent-color: var(--c); }
 #hint { margin-top: 6px; font-size: 10px; letter-spacing: .2em; color: rgba(190, 215, 230, .5); text-transform: uppercase; min-height: 1.4em;
@@ -128,7 +141,7 @@ body.engaged #engage { display: none; }
 body[data-view="core"] #left, body[data-view="core"] .queue, body[data-view="core"] .diag,
 body[data-view="left"] #right, body[data-view="right"] #left,
 body:is([data-view="right"], [data-view="side"]) #right .panel:not(.diag),
-body:is([data-view="left"], [data-view="right"], [data-view="side"]) :is(#terminal, .controls, #hint) { display: none; }
+body:is([data-view="left"], [data-view="right"], [data-view="side"]) :is(#terminal, .controls, #hint, #private) { display: none; }
 body:is([data-view="left"], [data-view="right"], [data-view="side"]) #reply { white-space: normal; font-size: 16px; }
 body:is([data-view="left"], [data-view="side"]) #left { top: 11vh; bottom: 13vh; left: 4vw; gap: 2vh; }
 body[data-view="left"] #left { width: 56vw; font-size: clamp(15px, 1.3vw, 28px); }

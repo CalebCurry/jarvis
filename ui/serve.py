@@ -130,6 +130,19 @@ def private():
         return False
 
 
+def write_private(body):
+    on = body.get("on")
+    if not isinstance(on, bool):
+        return 400, {"error": 'expected {"on": true|false}'}
+    if not ME.is_dir():
+        return 409, {"error": "Jarvis is not set up yet (no me/ folder)"}
+    try:
+        (ME / "private").write_text("on\n" if on else "off\n", encoding="utf-8")
+    except OSError as err:
+        return 500, {"error": "could not save: %s" % err}
+    return 200, {"private": private()}
+
+
 def read_state():
     if private():
         out = read_state_full()
@@ -529,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_json(403, {"error": "forbidden"})
         path = urlsplit(self.path).path
-        if path not in ("/api/speak", "/api/theme", "/api/voice", "/api/ask", "/api/stop"):
+        if path not in ("/api/speak", "/api/theme", "/api/voice", "/api/ask", "/api/stop", "/api/private"):
             return self.send_json(404, {"error": "not found"})
         if "application/json" not in self.headers.get("Content-Type", ""):
             return self.send_json(415, {"error": "send application/json"})
@@ -544,6 +557,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "expected a JSON object"})
         if path == "/api/voice":
             return self.send_json(*write_voice(body))
+        if path == "/api/private":   # hidden mode: same me/private file the agent writes
+            return self.send_json(*write_private(body))
         if path == "/api/stop":   # Esc in the session: interrupts what Jarvis is doing
             return self.send_json(*send_to_session({"key": "escape"}))
         if path == "/api/ask":

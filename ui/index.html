@@ -19,7 +19,7 @@
     <small>Personal chief of staff &middot; delegation core online</small>
   </div>
   <div id="banner" role="status" hidden></div>
-  <div class="clock"><b id="time">--:--:--</b><small id="date"></small></div>
+  <div class="clock"><b id="time">--:--:--</b><small id="date"></small><button id="private" type="button" title="Hidden mode: mask personal details (the screen may be recorded)">HIDDEN · OFF</button></div>
 </header>
 
 <aside id="left" class="column">
@@ -49,12 +49,13 @@
 <footer id="console">
   <div id="status">STANDING BY</div>
   <div class="controls">
-    <button id="voice" type="button" title="Read Jarvis's replies aloud">VOICE OFF</button>
+    <button id="voice" type="button" title="Read Jarvis's replies aloud (V)">VOICE OFF</button>
+    <button id="mute" type="button" title="Silence this page now; the voice setting stays (X stops the current reply)">MUTE</button>
     <label id="speedbox" title="How fast Jarvis talks">SPEED <input id="speed" type="range" min="0.7" max="1.6" step="0.05" value="1"> <span id="speedval">1.0x</span></label>
     <button id="browse" type="button">BROWSE</button>
     <button id="vis" type="button" title="Let the orb react to your microphone">MIC VISUALS</button>
     <button id="full" type="button" title="Toggle full screen">FULL SCREEN</button>
-    <button id="theme" type="button" title="Next theme (Option+T)">THEME · CORE</button>
+    <div class="pick"><button id="theme" type="button" title="Pick a theme (Option+T: next)" aria-haspopup="listbox" aria-expanded="false">THEME · CORE</button><div id="themelist" role="listbox" aria-label="Themes" hidden></div></div>
     <button id="span" type="button" title="Spread across every screen (Ctrl+Shift+S)">SPAN SCREENS</button>
   </div>
   <div id="hint"></div>
